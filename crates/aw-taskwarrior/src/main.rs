@@ -99,7 +99,9 @@ fn main() {
                 // Select pulsetime based on whether task has offline tag
                 let mut pulsetime = activitywatch::select_pulsetime(&to_send, &cfg);
 
-                if let Some(gap) = gap {
+                // An idle task is never backfilled, even when no_task_title sends a marker (REQ-021)
+                let on_task = task != ActiveTask::default_task();
+                if let (Some(gap), true) = (gap, on_task) {
                     // Fill the allowed part of the suspension with the task on wake (REQ-021)
                     pulsetime = backfill_gap(
                         &aw_client,
