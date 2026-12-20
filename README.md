@@ -222,6 +222,65 @@ Unknown keys in `[aw-taskwarrior]` are rejected at startup. In particular, `aw_s
 - To send a marker instead, set `no_task_title` (for example `no_task_title = "No task tracked"`). The heartbeat then has only that title; no project or tags are included (REQ-015)
 - An empty or unset `no_task_title` means no heartbeat
 
+### Backfilling suspended time
+
+When the laptop sleeps, the daemon sends no heartbeats, so the time asleep is lost. Backfill fills that time after the machine wakes up, with the task that is active on wake. It is off by default (`backfill = "none"`).
+
+The daemon detects a suspension from the gap between two polls. A gap longer than `backfill_min_gap_seconds` (default 60) counts as a suspension, and the time between the last poll and the wake-up is handled.
+
+Choose a mode in `aw-taskwarrior.toml`:
+
+| Setting | Effect |
+|---------|--------|
+| `backfill = "none"` | Default. Nothing is filled; the offline pulsetime behaves as before. |
+| `backfill = "everything"` | Every suspension is filled. |
+| `backfill = { tag = ["OFFLINE"] }` | A suspension is filled only if the task active on wake has one of the listed tags. Any tag in the list is enough. |
+| `backfill = { exclude = ["12pm/1:30pm"] }` | Every suspension is filled, except the time inside any of the listed windows. |
+
+```toml
+[aw-taskwarrior]
+# Fill only suspensions of tasks tagged OFFLINE or FIELD
+backfill = { tag = ["OFFLINE", "FIELD"] }
+backfill_min_gap_seconds = 60         # default
+```
+
+```toml
+[aw-taskwarrior]
+# Fill everything except a lunch break and one fixed meeting
+backfill = { exclude = ["12pm/1:30pm", "2026-12-20T09:00:00-06:00/2026-12-20T09:30:00-06:00"] }
+```
+
+Rules:
+
+- **Tags** are matched exactly, case-sensitive, like `offline_tag`. The list is OR: any listed tag is enough.
+- **Exclude windows** are `START/END`. Each side is an ISO 8601 date-time with these parts:
+  - Date: `YYYY-MM-DD`, or `MM-DD` for any year. Optional.
+  - Time: required. `HH:MM` or `HH:MM:SS`, 24-hour, or `12pm` / `1:30pm`.
+  - Offset: optional, `Z` or `+HH:MM` / `-HH:MM`. Without it, the system's local time zone is used.
+  - Date and time are separated by `T`.
+- **Missing date parts repeat.** `12pm/1:30pm` applies every day. `T12:00/T13:30` is the same. `2026-12-20T09:00/2026-12-20T17:30` applies on that day only.
+- **An end before the start is the next day.** `22:00/02:00` covers the night.
+- **Both sides must use the same offset**, or neither. A date without a time is an error.
+- **Partial overlap is trimmed.** If the suspension runs 11:30 to 13:00 and the window is 12:00 to 13:30, only 11:30 to 12:00 is filled.
+- **Multiple windows are OR**: the union of all windows is excluded.
+- **An excluded window is never bridged.** After an excluded part, the gap stays visible in ActivityWatch, even for tasks with the offline tag.
+- **Tag mode does not change the offline tag.** A task with `OFFLINE` but not in the `tag` list keeps the normal offline pulsetime, as before.
+- **Idle time is not filled.** If no task is active on wake, the gap is left as it is. A `no_task_title` marker is sent on normal polls only, never as backfill.
+
+Every suspension the daemon handles is logged, for example:
+
+```
+INFO  Suspended 71s; backfilled 61s in 2 segment(s)
+```
+
+A bad window or an empty list fails at startup with the value in the message, for example `backfill invalid window "25:00/26:00": ...`.
+
+Limits:
+
+- The task used is the one active on wake, not the one active just before the suspend. A task switched just before sleeping is the one filled.
+- The detection uses the wall clock. A clock change during a run can cause a false or missed suspension.
+- A wake-up with the task source (`task` or task-rest) still unreachable reuses the last known task.
+
 ## Running
 
 ```bash
@@ -324,6 +383,12 @@ Cargo workspace; all commands run from the repository root.
 - Ensure ActivityWatch server is actually running: `curl http://localhost:5600/api/0/info`
 - Check that the daemon is polling TaskWarrior: `task +ACTIVE export` should show your active tasks
 - Verify the daemon isn't crashing silently by running it in foreground: `./target/release/aw-watcher-task`
+
+**A suspension was not filled**
+- Check the mode: `backfill = "none"` (the default) fills nothing.
+- Check the log for `Suspended ...; backfilled ...`. The line is missing if the gap was at or below `backfill_min_gap_seconds`.
+- With `tag`, the task on wake must have one of the listed tags. `0s in 0 segment(s)` means the tags did not match.
+- With `exclude`, check that the window covers the time you expected. Use the same date and offset rules as above.
 
 **"task provider 'cli' failed, reusing last known task" in logs**
 - TaskWarrior binary not found or not in `$PATH`
