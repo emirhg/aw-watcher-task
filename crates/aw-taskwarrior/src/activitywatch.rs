@@ -3,7 +3,7 @@ use crate::log;
 use aw_client_rust::blocking::AwClient;
 use aw_models::Event;
 use aw_taskwarrior_core::ActiveTask;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -71,7 +71,13 @@ impl AwTaskWatcherClient {
         }
     }
 
-    pub fn send_heartbeat(&self, task: &ActiveTask, pulsetime: f64) -> Result<(), String> {
+    /// Sends one heartbeat for `task` stamped `at`. Backfill passes past times (REQ-021).
+    pub fn send_heartbeat(
+        &self,
+        task: &ActiveTask,
+        pulsetime: f64,
+        at: DateTime<Utc>,
+    ) -> Result<(), String> {
         // Build data map: only include non-empty values
         let mut data = serde_json::Map::new();
 
@@ -100,7 +106,7 @@ impl AwTaskWatcherClient {
 
         let event = Event {
             id: None,
-            timestamp: Utc::now(),
+            timestamp: at,
             duration: chrono::Duration::zero(),
             data,
         };

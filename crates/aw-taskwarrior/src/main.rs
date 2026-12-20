@@ -7,6 +7,9 @@ mod providers;
 mod timewindow;
 
 use aw_taskwarrior_core::ActiveTask;
+use backfill::{GapDetector, Span};
+use chrono::Utc;
+use config::BackfillMode;
 use connectivity::{Link, LinkMonitor};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -70,9 +73,18 @@ fn main() {
     // One monitor per link; each logs only its state transitions (REQ-016)
     let mut provider_monitor = LinkMonitor::new(Link::Provider(provider.name()));
     let mut server_monitor = LinkMonitor::new(Link::AwServer);
+    // Detects suspensions from the gap between poll ticks (REQ-021). Unused when backfill is off.
+    let mut gap_detector = GapDetector::new(cfg.backfill_min_gap_seconds);
 
     // Main poll loop
     while !shutdown.load(Ordering::SeqCst) {
+        let now = Utc::now();
+        // A suspension since the previous tick, when backfill is on (REQ-021)
+        let gap = match cfg.backfill {
+            BackfillMode::None => None,
+            _ => gap_detector.observe(now),
+        };
+
         // Ask the provider for the active task; falls back to the last known task on failure
         let task = providers::resolve_task(
             provider.as_ref(),
@@ -85,13 +97,23 @@ fn main() {
             Some(to_send) => {
                 idle_logged = false;
                 // Select pulsetime based on whether task has offline tag
-                let pulsetime = activitywatch::select_pulsetime(&to_send, &cfg);
+                let mut pulsetime = activitywatch::select_pulsetime(&to_send, &cfg);
+
+                if let Some(gap) = gap {
+                    // Fill the allowed part of the suspension with the task on wake (REQ-021)
+                    pulsetime = backfill_gap(
+                        &aw_client,
+                        &mut server_monitor,
+                        &cfg,
+                        &to_send,
+                        gap,
+                        now,
+                        pulsetime,
+                    );
+                }
 
                 // Send heartbeat to ActivityWatch
-                match aw_client.send_heartbeat(&to_send, pulsetime) {
-                    Ok(()) => connectivity::observe(&mut server_monitor, Ok(())),
-                    Err(e) => connectivity::observe(&mut server_monitor, Err(e.as_str())),
-                }
+                send_and_observe(&aw_client, &mut server_monitor, &to_send, pulsetime, now);
             }
             None => {
                 if !idle_logged {
@@ -107,6 +129,48 @@ fn main() {
 
     log::log_info("Received shutdown signal, exiting cleanly");
     std::process::exit(0);
+}
+
+/// Sends one heartbeat and reports its result to the aw-server monitor (REQ-016).
+fn send_and_observe(
+    aw_client: &activitywatch::AwTaskWatcherClient,
+    monitor: &mut LinkMonitor,
+    task: &ActiveTask,
+    pulsetime: f64,
+    at: chrono::DateTime<Utc>,
+) {
+    match aw_client.send_heartbeat(task, pulsetime, at) {
+        Ok(()) => connectivity::observe(monitor, Ok(())),
+        Err(e) => connectivity::observe(monitor, Err(e.as_str())),
+    }
+}
+
+/// Sends the backfill heartbeats for `gap` and returns the pulsetime for the normal heartbeat
+/// at `now` (REQ-021). Logs one line with the filled time.
+fn backfill_gap(
+    aw_client: &activitywatch::AwTaskWatcherClient,
+    monitor: &mut LinkMonitor,
+    cfg: &config::Config,
+    task: &ActiveTask,
+    gap: Span,
+    now: chrono::DateTime<Utc>,
+    normal_pulsetime: f64,
+) -> f64 {
+    let segments = backfill::plan_segments(&cfg.backfill, task, gap);
+    for beat in backfill::heartbeat_plan(&segments) {
+        send_and_observe(aw_client, monitor, task, beat.pulsetime, beat.at);
+    }
+    let filled: i64 = segments
+        .iter()
+        .map(|s| (s.end - s.start).num_seconds())
+        .sum();
+    log::log_info(&format!(
+        "Suspended {}s; backfilled {}s in {} segment(s)",
+        (gap.end - gap.start).num_seconds(),
+        filled,
+        segments.len()
+    ));
+    backfill::wake_pulsetime(&cfg.backfill, &segments, now, normal_pulsetime)
 }
 
 fn sleep_with_shutdown_check(duration: Duration, shutdown: &Arc<AtomicBool>) {

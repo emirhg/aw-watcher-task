@@ -70,7 +70,10 @@ fn parse_spec(text: &str) -> Result<(Spec, Option<FixedOffset>), String> {
 }
 
 /// `YYYY-MM-DD`, `MM-DD`, or empty (no date). The date must exist; `MM-DD` is checked in a leap year.
-fn parse_date(text: &str) -> Result<(Option<i32>, Option<u32>, Option<u32>), String> {
+/// Year, month and day of a date; `None` for a field that was left out.
+type DateParts = (Option<i32>, Option<u32>, Option<u32>);
+
+fn parse_date(text: &str) -> Result<DateParts, String> {
     if text.is_empty() {
         return Ok((None, None, None));
     }
