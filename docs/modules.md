@@ -127,7 +127,7 @@ flowchart TD
 - The old path `~/.config/aw-taskwarrior/config.toml` is never read.
 
 - `providers` holds the raw `[aw-taskwarrior.providers.<name>]` tables. The watcher does not interpret them; they are passed to the chosen provider's `create()`.
-- Tests (27): first run (commented example has no active keys; created file loads as defaults; existing file kept; unwritable location is an error; base directory per platform); defaults and provider default; config paths follow the convention; aw-client.toml with string port, integer port, missing keys, testing section, ignored sections, non-numeric port, malformed file; aw-taskwarrior.toml full section, partial section, nested provider settings, removed server key rejected and named, testing section, ignored sections, wrong type; `load_from` with no files, missing files, testing defaults, both files, malformed file names its path.
+- Tests (38): backfill mode values (none, everything, tag and exclude arrays, minimum gap), bad shapes rejected (both keys, empty array, unknown key, wrong types), a bad window named in the error; first run (commented example has no active keys; created file loads as defaults; existing file kept; unwritable location is an error; base directory per platform); defaults and provider default; config paths follow the convention; aw-client.toml with string port, integer port, missing keys, testing section, ignored sections, non-numeric port, malformed file; aw-taskwarrior.toml full section, partial section, nested provider settings, removed server key rejected and named, testing section, ignored sections, wrong type; `load_from` with no files, missing files, testing defaults, both files, malformed file names its path.
 
 ### providers.rs
 
@@ -155,7 +155,7 @@ flowchart TD
 | `select_pulsetime(&ActiveTask, &Config)` | fn | Offline pulsetime if any tag equals `offline_tag`, otherwise online pulsetime |
 | `heartbeat_task(&ActiveTask, &Config)` | fn | `None` when the task is `default_task()` and `no_task_title` is empty after trimming (no heartbeat). For `default_task()` with a title set, returns the task with that title. Any other task is returned unchanged. (REQ-015) |
 
-- Tests (3): offline tag present, absent, custom tag name.
+- Tests (7): pulsetime choice (offline tag present, absent, custom tag name); idle title selection (REQ-015): idle with no title sends nothing, a blank title sends nothing, a title sends only the title, a real task is unchanged.
 
 ### connectivity.rs
 
@@ -172,7 +172,7 @@ flowchart TD
 | `observe(&mut LinkMonitor, Result<(), &str>)` | fn | Reads `Utc::now()`, calls the monitor, and writes `Lost` with `log_error` and `Recovered` with `log_info`. |
 
 - Private types: `State` (`Unknown`, `Up`, `Down { since, failed_polls }`).
-- Tests (11): first failure, repeated failures counted, recovery with duration and count, silent `Unknown` and `Up` successes, new outage after recovery, `describe` for both links, multi-line error kept on one line, `format_duration`, links independent.
+- Tests (12): first failure, repeated failures counted, recovery with duration and count, silent `Unknown` and `Up` successes, new outage after recovery, `describe` for both links, multi-line error kept on one line, `format_duration`, links independent.
 
 ### timewindow.rs
 
@@ -193,12 +193,14 @@ flowchart TD
 
 | Item | Kind | Notes |
 |------|------|-------|
-| `GapDetector` | struct | Holds the last tick. `observe(now) -> Option<Gap>`. A gap above `backfill_min_gap_seconds` is a suspension. A clock that goes backwards gives no gap. |
-| `plan_segments(&BackfillMode, &ActiveTask, gap, &[ExcludeWindow], zone)` | fn | Returns the allowed segments: whole gap, nothing, or the gap minus the union of windows |
-| `heartbeat_plan(&[Segment], last_tick)` | fn | `(timestamp, pulsetime)` pairs for the start and end heartbeat of each segment. Pulsetime is the segment length plus 1 s when contiguous, otherwise 1 s |
-| `wake_pulsetime(&[Segment], now, normal)` | fn | Pulsetime of the normal heartbeat after a suspension: `normal` when the last segment ends at now, otherwise 1 s |
+| `GapDetector` | struct | Holds the last tick. `new(min_gap_seconds)`, `observe(now) -> Option<Span>`. A gap above `backfill_min_gap_seconds` is a suspension, returned as the span since the last tick. The first tick and a clock that went backwards give `None`. |
+| `Span` | struct | `start`, `end` (UTC). A time span. |
+| `Beat` | struct | `at`, `pulsetime` (seconds). One planned backfill heartbeat. |
+| `plan_segments(&BackfillMode, &ActiveTask, Span)` | fn | Returns the allowed segments: nothing (`none`, tag miss), the whole gap, or the gap minus the union of the windows (`exclude`). Windows are parsed here; the config already validated them. |
+| `heartbeat_plan(&[Span])` | fn | Two beats per segment. Start beat: 1 s pulsetime. End beat: segment length plus 1 s |
+| `wake_pulsetime(&BackfillMode, &[Span], now, normal)` | fn | Pulsetime of the normal heartbeat after a suspension. In `exclude` mode: 1 s when the last segment does not reach now, otherwise `normal`. Other modes: `normal`. |
 
-- Tests: none-mode, everything, tag match and miss, exclude full cover, partial overlap trimmed, middle window splits, multiple windows OR, midnight with daily window, one-off window on another day ignored, gap threshold, clock backwards.
+- Tests (26): none, everything, tag match and miss, exclude full cover, partial overlap trimmed, middle window splits, multiple windows OR, overlapping windows merge, daily window over a long gap, midnight crossing, one-off window on another day ignored, offset window, heartbeat plan, wake pulsetime, gap threshold, first tick, clock backwards.
 
 ### log.rs
 
@@ -215,11 +217,11 @@ flowchart TD
 
 ## Test summary
 
-96 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
+161 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
 
 | Crate | Tests |
 |-------|-------|
 | aw-taskwarrior-core | 0 |
 | aw-taskwarrior-provider-cli | 11 |
 | aw-taskwarrior-provider-http | 49 (+1 ignored live test) |
-| aw-taskwarrior (watcher) | 36 (config 27, activitywatch 3, providers 6) |
+| aw-taskwarrior (watcher) | 101 (config 38, timewindow 12, backfill 26, connectivity 12, activitywatch 7, providers 6) |

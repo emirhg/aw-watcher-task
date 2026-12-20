@@ -21,6 +21,6 @@ Each requirement has its own file, written from [_template.md](_template.md). Wr
 | [REQ-015](REQ-015-idle-task-title.md) | Configurable title for idle periods, empty by default (no heartbeat) | Implemented |
 | [REQ-016](REQ-016-connectivity-logging.md) | Log connectivity state transitions for the task source and aw-server | Implemented |
 | [REQ-017](REQ-017-binary-name.md) | Name the executable `aw-watcher-task` (package stays `aw-taskwarrior`) | Implemented |
-| [REQ-021](REQ-021-backfill.md) | Backtrack filler: fill suspended time per `backfill` mode | Documented, not implemented |
+| [REQ-021](REQ-021-backfill.md) | Backtrack filler: fill suspended time per `backfill` mode | Implemented |
 
 Status is mirrored in [../STATUS.md](../STATUS.md).

@@ -115,10 +115,10 @@ sequenceDiagram
         G-->>M: Gap
         M->>B: plan_segments(mode, task on wake, gap, windows)
         B-->>M: segments (possibly none)
-        M->>B: heartbeat_plan(segments, last_tick)
+        M->>B: heartbeat_plan(segments)
         M->>A: send_heartbeat(task, pulsetime, ts) for each planned heartbeat
         A->>S: heartbeat(bucket, event at ts, pulsetime)
-        M->>B: wake_pulsetime(segments, now, normal)
+        M->>B: wake_pulsetime(mode, segments, now, normal)
         M->>A: normal heartbeat at now (with wake pulsetime)
     end
 ```
@@ -126,7 +126,7 @@ sequenceDiagram
 - `none` never reaches the planner. Under `everything`, the segment is the whole gap. Under
   `tag`, it is the whole gap when the task on wake has a listed tag. Under `exclude`, it is the gap
   minus the union of the windows, and a partly covered window is trimmed.
-- An excluded window is never bridged: a heartbeat after an excluded part uses 1 s as pulsetime.
+- An excluded window is never bridged: the start beat of a segment uses 1 s as pulsetime, and in `exclude` mode the wake heartbeat uses 1 s when the last segment does not reach now.
 - An idle task on wake sends nothing (REQ-015).
 
 ## Connectivity logging (REQ-016)
