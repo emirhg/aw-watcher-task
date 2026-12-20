@@ -42,6 +42,24 @@ pub struct Config {
     pub provider: String,
     /// Per-provider settings, keyed by provider name. Passed opaquely to the provider.
     pub providers: toml::Table,
+    /// Which suspended time is filled after wake (REQ-021). Default: nothing.
+    pub backfill: BackfillMode,
+    /// A gap between two poll ticks longer than this (seconds) is a suspension (REQ-021).
+    pub backfill_min_gap_seconds: u64,
+}
+
+/// The `backfill` setting (REQ-021). Windows stay as text here; `timewindow` parses them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub enum BackfillMode {
+    /// Nothing is filled (default).
+    #[default]
+    None,
+    /// Every suspension is filled with the task active on wake.
+    Everything,
+    /// Filled only if the task on wake has one of these tags.
+    Tags(Vec<String>),
+    /// Filled except inside any of these windows.
+    Exclude(Vec<String>),
 }
 
 impl Default for Config {
@@ -57,6 +75,8 @@ impl Default for Config {
             no_task_title: String::new(),
             provider: "cli".to_string(),
             providers: toml::Table::new(),
+            backfill: BackfillMode::None,
+            backfill_min_gap_seconds: 60,
         }
     }
 }
@@ -119,6 +139,46 @@ struct Section {
     no_task_title: Option<String>,
     provider: Option<String>,
     providers: Option<toml::Table>,
+    backfill: Option<toml::Value>,
+    backfill_min_gap_seconds: Option<u64>,
+}
+
+/// Reads the `backfill` value: a mode string, or a table with exactly one of `tag` / `exclude`.
+fn parse_backfill(value: &toml::Value) -> Result<BackfillMode, String> {
+    match value {
+        toml::Value::String(s) => match s.as_str() {
+            "none" => Ok(BackfillMode::None),
+            "everything" => Ok(BackfillMode::Everything),
+            other => Err(format!(
+                "must be \"none\", \"everything\", or a table with tag or exclude, got \"{other}\""
+            )),
+        },
+        toml::Value::Table(table) => {
+            if table.len() != 1 {
+                return Err("table must have exactly one of tag or exclude".to_string());
+            }
+            let (key, value) = table.iter().next().expect("one entry");
+            let toml::Value::Array(items) = value else {
+                return Err(format!("{key} must be an array of strings"));
+            };
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return Err(format!("{key} must contain only strings"));
+                };
+                values.push(text.to_string());
+            }
+            if values.is_empty() {
+                return Err(format!("{key} must not be empty"));
+            }
+            match key.as_str() {
+                "tag" => Ok(BackfillMode::Tags(values)),
+                "exclude" => Ok(BackfillMode::Exclude(values)),
+                other => Err(format!("unknown key \"{other}\"; use tag or exclude")),
+            }
+        }
+        _ => Err("must be a string or a table".to_string()),
+    }
 }
 
 #[derive(Debug)]
@@ -359,6 +419,15 @@ fn apply_own_file(
     if let Some(v) = section.providers {
         cfg.providers = v;
     }
+    if let Some(v) = section.backfill {
+        cfg.backfill = parse_backfill(&v).map_err(|message| ConfigLoadError::InvalidValue {
+            path: path.to_path_buf(),
+            message: format!("backfill {message}"),
+        })?;
+    }
+    if let Some(v) = section.backfill_min_gap_seconds {
+        cfg.backfill_min_gap_seconds = v;
+    }
     Ok(())
 }
 
@@ -409,6 +478,81 @@ mod tests {
         assert_eq!(cfg.offline_tag, "OFFLINE");
         assert_eq!(cfg.online_pulsetime_seconds, 120);
         assert_eq!(cfg.offline_pulsetime_seconds, 43_200);
+    }
+
+    #[test]
+    fn test_backfill_defaults_to_none_with_60s_gap() {
+        let cfg = Config::default();
+        assert_eq!(cfg.backfill, BackfillMode::None);
+        assert_eq!(cfg.backfill_min_gap_seconds, 60);
+    }
+
+    // ---- backfill (REQ-021) ----
+
+    #[test]
+    fn test_backfill_string_none_and_everything() {
+        let cfg = apply_own("[aw-taskwarrior]\nbackfill = \"none\"\n", false).unwrap();
+        assert_eq!(cfg.backfill, BackfillMode::None);
+        let cfg = apply_own("[aw-taskwarrior]\nbackfill = \"everything\"\n", false).unwrap();
+        assert_eq!(cfg.backfill, BackfillMode::Everything);
+    }
+
+    #[test]
+    fn test_backfill_tag_array() {
+        let cfg = apply_own(
+            "[aw-taskwarrior]\nbackfill = { tag = [\"OFFLINE\", \"FIELD\"] }\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.backfill,
+            BackfillMode::Tags(vec!["OFFLINE".to_string(), "FIELD".to_string()])
+        );
+    }
+
+    #[test]
+    fn test_backfill_exclude_array_keeps_windows() {
+        let cfg = apply_own(
+            "[aw-taskwarrior]\nbackfill = { exclude = [\"12pm/1:30pm\", \"T09:00/T10:00\"] }\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.backfill,
+            BackfillMode::Exclude(vec!["12pm/1:30pm".to_string(), "T09:00/T10:00".to_string()])
+        );
+    }
+
+    #[test]
+    fn test_backfill_min_gap_seconds_read() {
+        let cfg = apply_own("[aw-taskwarrior]\nbackfill_min_gap_seconds = 90\n", false).unwrap();
+        assert_eq!(cfg.backfill_min_gap_seconds, 90);
+    }
+
+    #[test]
+    fn test_backfill_rejects_bad_shapes() {
+        let bad = [
+            "backfill = \"sometimes\"",
+            "backfill = 5",
+            "backfill = { tag = [] }",
+            "backfill = { exclude = [] }",
+            "backfill = { tag = [\"A\"], exclude = [\"12:00/13:00\"] }",
+            "backfill = { tags = [\"A\"] }",
+            "backfill = { tag = \"A\" }",
+            "backfill = { tag = [1] }",
+            "backfill = {}",
+        ];
+        for line in bad {
+            let text = format!("[aw-taskwarrior]\n{line}\n");
+            assert!(apply_own(&text, false).is_err(), "accepted: {line}");
+        }
+    }
+
+    #[test]
+    fn test_backfill_error_names_the_key() {
+        let err = apply_own("[aw-taskwarrior]\nbackfill = \"sometimes\"\n", false).unwrap_err();
+        assert!(err.to_string().contains("backfill"), "{err}");
+        assert!(err.to_string().contains("sometimes"), "{err}");
     }
 
     #[test]
