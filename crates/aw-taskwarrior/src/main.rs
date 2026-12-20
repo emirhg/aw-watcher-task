@@ -1,4 +1,5 @@
 mod activitywatch;
+mod backfill;
 mod config;
 mod connectivity;
 mod log;
