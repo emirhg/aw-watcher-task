@@ -3,6 +3,7 @@ mod config;
 mod connectivity;
 mod log;
 mod providers;
+mod timewindow;
 
 use aw_taskwarrior_core::ActiveTask;
 use connectivity::{Link, LinkMonitor};

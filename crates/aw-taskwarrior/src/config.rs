@@ -11,6 +11,7 @@
 //! Windows, matching the Python ActivityWatch components (REQ-014). If the daemon's own file
 //! does not exist, `load` writes it with every key commented out (REQ-014).
 
+use crate::timewindow;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -173,7 +174,12 @@ fn parse_backfill(value: &toml::Value) -> Result<BackfillMode, String> {
             }
             match key.as_str() {
                 "tag" => Ok(BackfillMode::Tags(values)),
-                "exclude" => Ok(BackfillMode::Exclude(values)),
+                "exclude" => {
+                    for window in &values {
+                        timewindow::parse_window(window)?;
+                    }
+                    Ok(BackfillMode::Exclude(values))
+                }
                 other => Err(format!("unknown key \"{other}\"; use tag or exclude")),
             }
         }
@@ -521,6 +527,16 @@ mod tests {
             cfg.backfill,
             BackfillMode::Exclude(vec!["12pm/1:30pm".to_string(), "T09:00/T10:00".to_string()])
         );
+    }
+
+    #[test]
+    fn test_backfill_exclude_rejects_bad_window_and_names_it() {
+        let err = apply_own(
+            "[aw-taskwarrior]\nbackfill = { exclude = [\"12pm/1:30pm\", \"25:00/26:00\"] }\n",
+            false,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("25:00/26:00"), "{err}");
     }
 
     #[test]
