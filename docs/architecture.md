@@ -91,6 +91,43 @@ Key rules:
 - With no active task, no heartbeat is sent by default, so the idle time shows as a gap. If `no_task_title` is set in `aw-taskwarrior.toml` (non-empty after trimming), the heartbeat carries that title instead (REQ-015).
 - Pulsetime depends on the task's tags. A task with the offline tag gets the long pulsetime (12 h by default), so a suspend does not split its span. Other tasks get 120 s.
 - Empty values are omitted from the heartbeat data: project, tags and uuid are left out when empty or absent.
+- After a suspension, the `backfill` mode (REQ-021) decides what is filled. Default `none` changes nothing.
+
+## Backfill of suspended time (REQ-021)
+
+When the gap between two poll ticks is longer than `backfill_min_gap_seconds` (wall clock), the
+machine was suspended. The watcher then fills the part the `backfill` mode allows with the task
+active on wake, before the normal heartbeat.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant M as main loop
+    participant G as GapDetector
+    participant B as backfill
+    participant A as activitywatch
+    participant S as aw-server
+
+    M->>G: observe(now)
+    alt gap at or below threshold, or no gap
+        G-->>M: None
+    else suspension [last_tick, now]
+        G-->>M: Gap
+        M->>B: plan_segments(mode, task on wake, gap, windows)
+        B-->>M: segments (possibly none)
+        M->>B: heartbeat_plan(segments, last_tick)
+        M->>A: send_heartbeat(task, pulsetime, ts) for each planned heartbeat
+        A->>S: heartbeat(bucket, event at ts, pulsetime)
+        M->>B: wake_pulsetime(segments, now, normal)
+        M->>A: normal heartbeat at now (with wake pulsetime)
+    end
+```
+
+- `none` never reaches the planner. Under `everything`, the segment is the whole gap. Under
+  `tag`, it is the whole gap when the task on wake has a listed tag. Under `exclude`, it is the gap
+  minus the union of the windows, and a partly covered window is trimmed.
+- An excluded window is never bridged: a heartbeat after an excluded part uses 1 s as pulsetime.
+- An idle task on wake sends nothing (REQ-015).
 
 ## Connectivity logging (REQ-016)
 

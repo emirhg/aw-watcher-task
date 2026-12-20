@@ -1,6 +1,6 @@
 # Modules
 
-The repository is a Cargo workspace (`crates/*`) with four crates. The watcher (package `aw-taskwarrior`, executable `aw-watcher-task`) contains five modules. The provider crate and the core crate hold the task-source logic and the shared interface.
+The repository is a Cargo workspace (`crates/*`) with four crates. The watcher (package `aw-taskwarrior`, executable `aw-watcher-task`) contains seven modules. The provider crate and the core crate hold the task-source logic and the shared interface.
 
 ## Crate dependency graph
 
@@ -26,7 +26,10 @@ flowchart TD
     main --> providers[providers.rs]
     main --> connectivity[connectivity.rs]
     main --> activitywatch[activitywatch.rs]
+    main --> backfill[backfill.rs]
     main --> log[log.rs]
+    backfill --> timewindow[timewindow.rs]
+    config --> timewindow
     providers --> config
     providers --> log
     providers --> connectivity
@@ -37,7 +40,7 @@ flowchart TD
     connectivity --> log
 ```
 
-`config` and `log` do not depend on other project modules.
+`timewindow` and `log` do not depend on other project modules.
 
 ---
 
@@ -101,7 +104,7 @@ flowchart TD
 **Responsibility:** entry point. Loads config, builds the provider, installs the shutdown handler, creates the ActivityWatch client, and runs the poll loop.
 
 - Private functions: `main`, `sleep_with_shutdown_check(Duration, &Arc<AtomicBool>)`.
-- Uses: `config::load`, `providers::build`, `providers::resolve_task`, `activitywatch::AwTaskWatcherClient`, `activitywatch::select_pulsetime`, `activitywatch::heartbeat_task`, `connectivity::LinkMonitor`, `connectivity::observe`, `ActiveTask::default_task`, `log::*`.
+- Uses: `config::load`, `providers::build`, `providers::resolve_task`, `activitywatch::AwTaskWatcherClient`, `activitywatch::select_pulsetime`, `activitywatch::heartbeat_task`, `backfill::GapDetector`, `backfill::plan_segments`, `backfill::heartbeat_plan`, `backfill::wake_pulsetime`, `connectivity::LinkMonitor`, `connectivity::observe`, `ActiveTask::default_task`, `log::*`.
 - Startup order: config, provider (fails fast, before any network I/O), signal handler, ActivityWatch client, bucket.
 - Tests: none.
 
@@ -111,7 +114,8 @@ flowchart TD
 
 | Item | Kind | Notes |
 |------|------|-------|
-| `Config` | struct | Fields: `poll_interval_seconds` (5), `aw_server_host` ("127.0.0.1", from aw-client.toml), `aw_server_port` (5600, from aw-client.toml), `api_key` (None), `offline_tag` ("OFFLINE"), `online_pulsetime_seconds` (120), `offline_pulsetime_seconds` (43200), `no_task_title` (empty: no heartbeat while idle, REQ-015), `provider` ("cli"), `providers` (empty table) |
+| `Config` | struct | Fields: `poll_interval_seconds` (5), `aw_server_host` ("127.0.0.1", from aw-client.toml), `aw_server_port` (5600, from aw-client.toml), `api_key` (None), `offline_tag` ("OFFLINE"), `online_pulsetime_seconds` (120), `offline_pulsetime_seconds` (43200), `no_task_title` (empty: no heartbeat while idle, REQ-015), `backfill` (`BackfillMode::None`, REQ-021), `backfill_min_gap_seconds` (60, REQ-021), `provider` ("cli"), `providers` (empty table) |
+| `BackfillMode` | enum | `None`, `Everything`, `Tags(Vec<String>)`, `Exclude(Vec<String>)` (raw window strings, validated at load). Read from `backfill` as a string or a one-key table (REQ-021). |
 | `ConfigLoadError` | enum | `Io { path, source }`, `Parse { path, source }`, `InvalidValue { path, message }`. All are fatal at startup and name the file. |
 | `config_path()` | fn | Path of `aw-taskwarrior.toml`, or None if no config dir exists |
 | `client_config_path()` | fn | Path of `aw-client.toml`, or None if no config dir exists |
@@ -147,7 +151,7 @@ flowchart TD
 | `new(&Config)` | fn | Bucket id is `aw-watcher-taskwarrior_{hostname}`. Client name "aw-taskwarrior". |
 | `bucket_id()` | fn | Returns the bucket id |
 | `ensure_bucket_with_shutdown_check(&Arc<AtomicBool>)` | fn | Creates bucket type `task-activity`. Treats "304" or "already exists" as success. Retries every 30 s. |
-| `send_heartbeat(&ActiveTask, f64)` | fn | Builds event data with only non-empty fields: `title`, `project`, `tags`, `uuid`. Duration is zero. |
+| `send_heartbeat(&ActiveTask, f64, DateTime<Utc>)` | fn | Builds event data with only non-empty fields: `title`, `project`, `tags`, `uuid`. Duration is zero. The timestamp is a parameter so backfill can send past times (REQ-021). |
 | `select_pulsetime(&ActiveTask, &Config)` | fn | Offline pulsetime if any tag equals `offline_tag`, otherwise online pulsetime |
 | `heartbeat_task(&ActiveTask, &Config)` | fn | `None` when the task is `default_task()` and `no_task_title` is empty after trimming (no heartbeat). For `default_task()` with a title set, returns the task with that title. Any other task is returned unchanged. (REQ-015) |
 
@@ -169,6 +173,32 @@ flowchart TD
 
 - Private types: `State` (`Unknown`, `Up`, `Down { since, failed_polls }`).
 - Tests (11): first failure, repeated failures counted, recovery with duration and count, silent `Unknown` and `Up` successes, new outage after recovery, `describe` for both links, multi-line error kept on one line, `format_duration`, links independent.
+
+### timewindow.rs
+
+**Responsibility:** parses and resolves the exclude windows of `backfill` (REQ-021). Pure: the zone and the days come from the caller, so no clock is read.
+
+| Item | Kind | Notes |
+|------|------|-------|
+| `ExcludeWindow` | struct | One parsed `START/END` window: two `TimeSpec` values |
+| `TimeSpec` | struct | Optional year, month, day; hour, minute, second; optional fixed offset |
+| `parse_window(&str)` | fn | Validates one window. Error names the value. Accepts ISO 8601 with missing date parts, `am`/`pm`, `Z`, `+HH:MM` |
+| `resolve(&ExcludeWindow, day range, zone)` | fn | Instances of the window on each day of the range that matches its date parts. An end before the start rolls to the next day |
+
+- Tests: full ISO with offset; time only; `12pm`/`1:30pm`; date-only and missing time rejected; missing date parts repeat daily; end before start rolls over; invalid input names the value.
+
+### backfill.rs
+
+**Responsibility:** fills suspended time (REQ-021). Detects a suspension from the gap between poll ticks, plans the segments the mode allows, and builds the heartbeat sequence. No I/O.
+
+| Item | Kind | Notes |
+|------|------|-------|
+| `GapDetector` | struct | Holds the last tick. `observe(now) -> Option<Gap>`. A gap above `backfill_min_gap_seconds` is a suspension. A clock that goes backwards gives no gap. |
+| `plan_segments(&BackfillMode, &ActiveTask, gap, &[ExcludeWindow], zone)` | fn | Returns the allowed segments: whole gap, nothing, or the gap minus the union of windows |
+| `heartbeat_plan(&[Segment], last_tick)` | fn | `(timestamp, pulsetime)` pairs for the start and end heartbeat of each segment. Pulsetime is the segment length plus 1 s when contiguous, otherwise 1 s |
+| `wake_pulsetime(&[Segment], now, normal)` | fn | Pulsetime of the normal heartbeat after a suspension: `normal` when the last segment ends at now, otherwise 1 s |
+
+- Tests: none-mode, everything, tag match and miss, exclude full cover, partial overlap trimmed, middle window splits, multiple windows OR, midnight with daily window, one-off window on another day ignored, gap threshold, clock backwards.
 
 ### log.rs
 

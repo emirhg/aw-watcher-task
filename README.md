@@ -130,6 +130,13 @@ offline_pulsetime_seconds = 43200
 # shows as a gap. Set a text to send it as a marker (no project or tags).
 # no_task_title = "No task tracked"
 
+# Backfill of suspended time (REQ-021): fill the gap after a suspend with the task active on wake.
+# backfill = "none"                                   # default
+# backfill = "everything"
+# backfill = { tag = ["OFFLINE"] }                    # only tasks with one of these tags
+# backfill = { exclude = ["12pm/1:30pm"] }            # all, except these windows
+# backfill_min_gap_seconds = 60                       # default
+
 # Optional: API key if ActivityWatch requires authentication
 # api_key = "your-api-key-here"
 
@@ -169,6 +176,10 @@ offline_pulsetime_seconds = 43200 # default (12 h)
 # Title sent while no task is active. Unset or empty (default): no heartbeat, so idle time
 # shows as a gap. Set a text to send it as a marker (no project or tags).
 #no_task_title = "No task tracked"
+
+# After a suspend, fill the gap with the task active on wake (REQ-021). Default "none".
+#backfill = "none"                # or "everything", { tag = ["OFFLINE"] }, { exclude = ["12pm/1:30pm"] }
+#backfill_min_gap_seconds = 60    # default: a gap between polls longer than this is a suspension
 
 # Provider settings. The table for the provider you use is read; the other is ignored.
 [aw-taskwarrior.providers.cli]
