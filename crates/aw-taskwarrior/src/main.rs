@@ -108,14 +108,13 @@ fn main() {
                 let on_task = task != ActiveTask::default_task();
                 if let (Some(gap), true) = (gap, on_task) {
                     // Fill the allowed part of the suspension with the task on wake (REQ-021)
-                    pulsetime = backfill_gap(
+                    pulsetime = backfill_pulsetime(
                         &aw_client,
                         &mut server_monitor,
                         &mut change_tracker,
                         &cfg,
                         &to_send,
                         gap,
-                        now,
                     );
                 }
 
@@ -175,33 +174,42 @@ fn send_and_observe(
     }
 }
 
-/// Sends the backfill heartbeats for `gap` and returns the pulsetime for the normal heartbeat
-/// at `now` (REQ-021). Logs one line with the filled time.
-fn backfill_gap(
+/// Decides whether the suspension `gap` is filled (REQ-021), sends the anchor heartbeat when a task
+/// change is pending, and returns the pulsetime of the wake heartbeat. Logs one line.
+fn backfill_pulsetime(
     aw_client: &activitywatch::AwTaskWatcherClient,
     monitor: &mut LinkMonitor,
     tracker: &mut ChangeTracker,
     cfg: &config::Config,
     task: &ActiveTask,
     gap: Span,
-    now: chrono::DateTime<Utc>,
 ) -> f64 {
-    let normal_pulsetime = activitywatch::select_pulsetime(task, cfg);
-    let segments = backfill::plan_segments(&cfg.backfill, task, gap);
-    for beat in backfill::heartbeat_plan(&segments) {
-        send_and_observe(aw_client, monitor, tracker, task, beat.pulsetime, beat.at);
+    let decision = backfill::decide(&cfg.backfill, task, gap);
+    let suspended = (gap.end - gap.start).num_seconds();
+    match decision {
+        backfill::Decision::Fill => log::log_info(&format!("Suspended {}s; backfilled", suspended)),
+        backfill::Decision::Excluded => log::log_info(&format!(
+            "Suspended {}s; not backfilled (excluded)",
+            suspended
+        )),
+        backfill::Decision::Skip => {
+            log::log_info(&format!("Suspended {}s; not backfilled (mode)", suspended))
+        }
     }
-    let filled: i64 = segments
-        .iter()
-        .map(|s| (s.end - s.start).num_seconds())
-        .sum();
-    log::log_info(&format!(
-        "Suspended {}s; backfilled {}s in {} segment(s)",
-        (gap.end - gap.start).num_seconds(),
-        filled,
-        segments.len()
-    ));
-    backfill::wake_pulsetime(&cfg.backfill, &segments, now, normal_pulsetime)
+    // A pending task change: the anchor starts the new task's event at the suspension start, so
+    // the wake heartbeat merges into it (REQ-021 revision).
+    if decision == backfill::Decision::Fill && tracker.pending() {
+        send_and_observe(
+            aw_client,
+            monitor,
+            tracker,
+            task,
+            backfill::MARGIN_SECONDS,
+            gap.start,
+        );
+    }
+    let normal = activitywatch::select_pulsetime(task, cfg);
+    backfill::pulsetime_for(decision, gap, normal)
 }
 
 fn sleep_with_shutdown_check(duration: Duration, shutdown: &Arc<AtomicBool>) {
