@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+use taskchange::{pick_pulsetime, ChangeTracker};
 
 fn main() {
     // Load config
@@ -76,6 +77,8 @@ fn main() {
     let mut server_monitor = LinkMonitor::new(Link::AwServer);
     // Detects suspensions from the gap between poll ticks (REQ-021). Unused when backfill is off.
     let mut gap_detector = GapDetector::new(cfg.backfill_min_gap_seconds);
+    // Detects task changes; the first heartbeat after one uses the short pulsetime (REQ-022)
+    let mut change_tracker = ChangeTracker::new();
 
     // Main poll loop
     while !shutdown.load(Ordering::SeqCst) {
@@ -92,6 +95,7 @@ fn main() {
             &mut last_known_task,
             &mut provider_monitor,
         );
+        change_tracker.observe(&task);
 
         // Decide what to send: None while idle with no no_task_title (REQ-015)
         match activitywatch::heartbeat_task(&task, &cfg) {
@@ -107,16 +111,30 @@ fn main() {
                     pulsetime = backfill_gap(
                         &aw_client,
                         &mut server_monitor,
+                        &mut change_tracker,
                         &cfg,
                         &to_send,
                         gap,
                         now,
-                        pulsetime,
                     );
                 }
 
+                // The first heartbeat after a task change is short (REQ-022)
+                let pulsetime = pick_pulsetime(
+                    change_tracker.pending(),
+                    cfg.task_change_pulsetime_seconds as f64,
+                    pulsetime,
+                );
+
                 // Send heartbeat to ActivityWatch
-                send_and_observe(&aw_client, &mut server_monitor, &to_send, pulsetime, now);
+                send_and_observe(
+                    &aw_client,
+                    &mut server_monitor,
+                    &mut change_tracker,
+                    &to_send,
+                    pulsetime,
+                    now,
+                );
             }
             None => {
                 if !idle_logged {
@@ -134,17 +152,26 @@ fn main() {
     std::process::exit(0);
 }
 
-/// Sends one heartbeat and reports its result to the aw-server monitor (REQ-016).
+/// Sends one heartbeat and reports its result to the aw-server monitor (REQ-016). A delivered
+/// heartbeat clears a pending task change (REQ-022). Returns whether it was delivered.
 fn send_and_observe(
     aw_client: &activitywatch::AwTaskWatcherClient,
     monitor: &mut LinkMonitor,
+    tracker: &mut ChangeTracker,
     task: &ActiveTask,
     pulsetime: f64,
     at: chrono::DateTime<Utc>,
-) {
+) -> bool {
     match aw_client.send_heartbeat(task, pulsetime, at) {
-        Ok(()) => connectivity::observe(monitor, Ok(())),
-        Err(e) => connectivity::observe(monitor, Err(e.as_str())),
+        Ok(()) => {
+            connectivity::observe(monitor, Ok(()));
+            tracker.sent();
+            true
+        }
+        Err(e) => {
+            connectivity::observe(monitor, Err(e.as_str()));
+            false
+        }
     }
 }
 
@@ -153,15 +180,16 @@ fn send_and_observe(
 fn backfill_gap(
     aw_client: &activitywatch::AwTaskWatcherClient,
     monitor: &mut LinkMonitor,
+    tracker: &mut ChangeTracker,
     cfg: &config::Config,
     task: &ActiveTask,
     gap: Span,
     now: chrono::DateTime<Utc>,
-    normal_pulsetime: f64,
 ) -> f64 {
+    let normal_pulsetime = activitywatch::select_pulsetime(task, cfg);
     let segments = backfill::plan_segments(&cfg.backfill, task, gap);
     for beat in backfill::heartbeat_plan(&segments) {
-        send_and_observe(aw_client, monitor, task, beat.pulsetime, beat.at);
+        send_and_observe(aw_client, monitor, tracker, task, beat.pulsetime, beat.at);
     }
     let filled: i64 = segments
         .iter()

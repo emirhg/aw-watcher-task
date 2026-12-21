@@ -48,10 +48,11 @@ impl Default for ChangeTracker {
     }
 }
 
-/// `change_seconds` while a change is pending, otherwise `normal`.
+/// While a change is pending: the shorter of `change_seconds` and `normal`, so a value that is
+/// already shorter (the margin after an excluded tail, REQ-021) is kept. Otherwise `normal`.
 pub fn pick_pulsetime(pending: bool, change_seconds: f64, normal: f64) -> f64 {
     if pending {
-        change_seconds
+        change_seconds.min(normal)
     } else {
         normal
     }
@@ -148,6 +149,11 @@ mod tests {
     #[test]
     fn test_pick_pulsetime_pending_uses_change_value() {
         assert_eq!(pick_pulsetime(true, 3.0, 120.0), 3.0);
+    }
+
+    #[test]
+    fn test_pick_pulsetime_pending_keeps_a_shorter_normal() {
+        assert_eq!(pick_pulsetime(true, 3.0, 1.0), 1.0);
     }
 
     #[test]
