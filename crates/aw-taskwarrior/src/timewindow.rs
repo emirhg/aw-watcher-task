@@ -169,6 +169,14 @@ fn parse_time(text: &str) -> Result<NaiveTime, String> {
         .ok_or_else(|| format!("time \"{text}\" is out of range"))
 }
 
+/// True if `instant` is inside an instance of `window`: start inclusive, end exclusive (REQ-021).
+pub fn contains(window: &ExcludeWindow, instant: DateTime<Utc>) -> bool {
+    // An instance overlaps the one-nanosecond span [instant, instant + 1 ns) exactly when it
+    // starts at or before `instant` and ends after it.
+    let probe_end = instant + chrono::Duration::nanoseconds(1);
+    !instances(window, instant, probe_end).is_empty()
+}
+
 /// The instants `[start, end)` of `window` that overlap the gap `[gap_start, gap_end)`. They are
 /// not clipped to the gap; the caller subtracts them from it.
 pub fn instances(
@@ -375,6 +383,57 @@ mod tests {
     fn test_invalid_window_names_the_text() {
         let err = parse_window("12:00-13:00").unwrap_err();
         assert!(err.contains("12:00-13:00"), "{err}");
+    }
+
+    // ---- contains (REQ-021) ----
+
+    #[test]
+    fn test_contains_inside_window() {
+        let w = parse_window("T12:00Z/T13:30Z").unwrap();
+        assert!(contains(&w, utc("2026-12-20T12:30:00Z")));
+    }
+
+    #[test]
+    fn test_contains_start_is_inclusive_end_is_exclusive() {
+        let w = parse_window("T12:00Z/T13:30Z").unwrap();
+        assert!(contains(&w, utc("2026-12-20T12:00:00Z")));
+        assert!(!contains(&w, utc("2026-12-20T13:30:00Z")));
+    }
+
+    #[test]
+    fn test_contains_outside_window() {
+        let w = parse_window("T12:00Z/T13:30Z").unwrap();
+        assert!(!contains(&w, utc("2026-12-20T11:59:59Z")));
+        assert!(!contains(&w, utc("2026-12-20T13:30:01Z")));
+    }
+
+    #[test]
+    fn test_contains_daily_window_on_another_day() {
+        let w = parse_window("T12:00Z/T13:30Z").unwrap();
+        assert!(contains(&w, utc("2026-12-22T12:30:00Z")));
+    }
+
+    #[test]
+    fn test_contains_one_off_window_on_another_day_is_false() {
+        let w = parse_window("2026-12-22T10:00Z/2026-12-22T11:00Z").unwrap();
+        assert!(!contains(&w, utc("2026-12-20T10:30:00Z")));
+        assert!(contains(&w, utc("2026-12-22T10:30:00Z")));
+    }
+
+    #[test]
+    fn test_contains_window_crossing_midnight() {
+        let w = parse_window("T23:30Z/T00:30Z").unwrap();
+        assert!(contains(&w, utc("2026-12-21T00:10:00Z")));
+        assert!(contains(&w, utc("2026-12-20T23:45:00Z")));
+        assert!(!contains(&w, utc("2026-12-20T12:00:00Z")));
+    }
+
+    #[test]
+    fn test_contains_offset_window() {
+        // 09:00-06:00 is 15:00 UTC; the window is 15:00 to 15:30 UTC.
+        let w = parse_window("2026-12-20T09:00:00-06:00/2026-12-20T09:30:00-06:00").unwrap();
+        assert!(contains(&w, utc("2026-12-20T15:10:00Z")));
+        assert!(!contains(&w, utc("2026-12-20T15:30:00Z")));
     }
 
     #[test]
