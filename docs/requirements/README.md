@@ -22,6 +22,6 @@ Each requirement has its own file, written from [_template.md](_template.md). Wr
 | [REQ-016](REQ-016-connectivity-logging.md) | Log connectivity state transitions for the task source and aw-server | Implemented |
 | [REQ-017](REQ-017-binary-name.md) | Name the executable `aw-watcher-task` (package stays `aw-taskwarrior`) | Implemented |
 | [REQ-021](REQ-021-backfill.md) | Backtrack filler: fill suspended time per `backfill` mode | Implemented |
-| [REQ-022](REQ-022-task-change-pulsetime.md) | Short pulsetime for the first heartbeat of a task change | Documented, not implemented |
+| [REQ-022](REQ-022-task-change-pulsetime.md) | Short pulsetime for the first heartbeat of a task change | Implemented |
 
 Status is mirrored in [../STATUS.md](../STATUS.md).

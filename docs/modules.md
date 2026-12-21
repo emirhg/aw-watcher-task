@@ -127,7 +127,7 @@ flowchart TD
 - The old path `~/.config/aw-taskwarrior/config.toml` is never read.
 
 - `providers` holds the raw `[aw-taskwarrior.providers.<name>]` tables. The watcher does not interpret them; they are passed to the chosen provider's `create()`.
-- Tests (38): backfill mode values (none, everything, tag and exclude arrays, minimum gap), bad shapes rejected (both keys, empty array, unknown key, wrong types), a bad window named in the error; first run (commented example has no active keys; created file loads as defaults; existing file kept; unwritable location is an error; base directory per platform); defaults and provider default; config paths follow the convention; aw-client.toml with string port, integer port, missing keys, testing section, ignored sections, non-numeric port, malformed file; aw-taskwarrior.toml full section, partial section, nested provider settings, removed server key rejected and named, testing section, ignored sections, wrong type; `load_from` with no files, missing files, testing defaults, both files, malformed file names its path.
+- Tests (41): task change pulsetime (default 3, read, zero accepted, negative rejected); backfill mode values (none, everything, tag and exclude arrays, minimum gap), bad shapes rejected (both keys, empty array, unknown key, wrong types), a bad window named in the error; first run (commented example has no active keys; created file loads as defaults; existing file kept; unwritable location is an error; base directory per platform); defaults and provider default; config paths follow the convention; aw-client.toml with string port, integer port, missing keys, testing section, ignored sections, non-numeric port, malformed file; aw-taskwarrior.toml full section, partial section, nested provider settings, removed server key rejected and named, testing section, ignored sections, wrong type; `load_from` with no files, missing files, testing defaults, both files, malformed file names its path.
 
 ### providers.rs
 
@@ -215,7 +215,7 @@ flowchart TD
 | `ChangeTracker::sent()` | fn | Clears pending. Called only after a heartbeat is delivered. |
 | `pick_pulsetime(pending, change_seconds, normal)` | fn | `change_seconds` while pending, else `normal`. |
 
-- Tests: startup pending; same task after `sent` not pending; switch to another task; stop, idle, resume is a change; failed poll (last known task) is not a change; pending stays until `sent`; tag change counts; `pick_pulsetime` both branches.
+- Tests (11): startup pending; same task after `sent` not pending; switch to another task; stop, idle, resume is a change; failed poll (last known task) is not a change; pending stays until `sent`; tag change counts; `pick_pulsetime` both branches.
 
 ### log.rs
 
@@ -232,11 +232,11 @@ flowchart TD
 
 ## Test summary
 
-161 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
+175 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
 
 | Crate | Tests |
 |-------|-------|
 | aw-taskwarrior-core | 0 |
 | aw-taskwarrior-provider-cli | 11 |
 | aw-taskwarrior-provider-http | 49 (+1 ignored live test) |
-| aw-taskwarrior (watcher) | 101 (config 38, timewindow 12, backfill 26, connectivity 12, activitywatch 7, providers 6) |
+| aw-taskwarrior (watcher) | 115 (config 41, timewindow 12, backfill 26, taskchange 11, connectivity 12, activitywatch 7, providers 6) |

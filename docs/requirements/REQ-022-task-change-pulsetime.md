@@ -1,6 +1,6 @@
 # REQ-022: Short pulsetime for the first heartbeat of a task change
 
-- **Status:** Documented, not implemented
+- **Status:** Implemented
 - **Added:** 2026-12-20
 - **Owner:** maintainer
 
@@ -90,17 +90,24 @@ flowchart TD
 
 ## Acceptance criteria
 
-- [ ] The first delivered heartbeat after a task change uses `task_change_pulsetime_seconds`.
-- [ ] Later heartbeats of the same task use the normal pulsetime.
-- [ ] A switch from one task to another starts a new event.
-- [ ] Stop, idle, then the same task again starts a new event.
-- [ ] The first poll after daemon start is a change.
-- [ ] A failed send keeps the change pending until a heartbeat is delivered.
-- [ ] A failed poll (last known task reused) is not a change.
-- [ ] A change in the tags alone counts as a change.
-- [ ] The tracker and the pulsetime choice are unit-tested without a clock or a server.
-- [ ] Backfill behavior from REQ-021 is unchanged apart from the first-beat rule above.
+- [x] The first delivered heartbeat after a task change uses `task_change_pulsetime_seconds`.
+- [x] Later heartbeats of the same task use the normal pulsetime.
+- [x] A switch from one task to another starts a new event.
+- [x] Stop, idle, then the same task again starts a new event.
+- [x] The first poll after daemon start is a change.
+- [x] A failed send keeps the change pending until a heartbeat is delivered.
+- [x] A failed poll (last known task reused) is not a change.
+- [x] A change in the tags alone counts as a change.
+- [x] The tracker and the pulsetime choice are unit-tested without a clock or a server.
+- [x] Backfill behavior from REQ-021 is unchanged apart from the first-beat rule above.
 
 ## Code references
 
-Empty until implemented.
+- Implemented in: `crates/aw-taskwarrior/src/taskchange.rs` (`ChangeTracker`, `pick_pulsetime`; tests in the same module), `crates/aw-taskwarrior/src/config.rs` (`task_change_pulsetime_seconds`), `crates/aw-taskwarrior/src/main.rs` (`change_tracker.observe`, `pick_pulsetime`, `send_and_observe`, `backfill_gap`).
+- Checked end to end with the daemon against a scratch aw-server (port 5699, scratch XDG dirs, a stub `task` driven by a state file, daemon paused with SIGSTOP where a suspend is simulated):
+  - OFFLINE task stopped, suspended, resumed (`none`): two events, the idle time stays a gap.
+  - OFFLINE task active across a suspend (`none`): one event, as before.
+  - Switch T1 to T2 across a suspend (`none`): two events.
+  - Daemon restarted with the same task after 5 s: two events.
+  - `everything` with a task active across a suspend: one event covering the suspend.
+  - aw-server down when the same task resumes, back after 6 s: two events. Control with the pulsetime set to 43200: one event, so the split comes from the short first heartbeat that stayed pending through the failed sends.
