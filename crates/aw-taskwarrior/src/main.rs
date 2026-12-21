@@ -4,6 +4,7 @@ mod config;
 mod connectivity;
 mod log;
 mod providers;
+mod taskchange;
 mod timewindow;
 
 use aw_taskwarrior_core::ActiveTask;
