@@ -47,6 +47,8 @@ pub struct Config {
     pub backfill: BackfillMode,
     /// A gap between two poll ticks longer than this (seconds) is a suspension (REQ-021).
     pub backfill_min_gap_seconds: u64,
+    /// Pulsetime of the first heartbeat after a task change (REQ-022).
+    pub task_change_pulsetime_seconds: u64,
 }
 
 /// The `backfill` setting (REQ-021). Windows stay as text here; `timewindow` parses them.
@@ -78,6 +80,7 @@ impl Default for Config {
             providers: toml::Table::new(),
             backfill: BackfillMode::None,
             backfill_min_gap_seconds: 60,
+            task_change_pulsetime_seconds: 3,
         }
     }
 }
@@ -142,6 +145,7 @@ struct Section {
     providers: Option<toml::Table>,
     backfill: Option<toml::Value>,
     backfill_min_gap_seconds: Option<u64>,
+    task_change_pulsetime_seconds: Option<u64>,
 }
 
 /// Reads the `backfill` value: a mode string, or a table with exactly one of `tag` / `exclude`.
@@ -434,6 +438,9 @@ fn apply_own_file(
     if let Some(v) = section.backfill_min_gap_seconds {
         cfg.backfill_min_gap_seconds = v;
     }
+    if let Some(v) = section.task_change_pulsetime_seconds {
+        cfg.task_change_pulsetime_seconds = v;
+    }
     Ok(())
 }
 
@@ -537,6 +544,36 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("25:00/26:00"), "{err}");
+    }
+
+    #[test]
+    fn test_task_change_pulsetime_default_is_3() {
+        assert_eq!(Config::default().task_change_pulsetime_seconds, 3);
+    }
+
+    #[test]
+    fn test_task_change_pulsetime_read_and_zero_accepted() {
+        let cfg = apply_own(
+            "[aw-taskwarrior]\ntask_change_pulsetime_seconds = 7\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(cfg.task_change_pulsetime_seconds, 7);
+        let cfg = apply_own(
+            "[aw-taskwarrior]\ntask_change_pulsetime_seconds = 0\n",
+            false,
+        )
+        .unwrap();
+        assert_eq!(cfg.task_change_pulsetime_seconds, 0);
+    }
+
+    #[test]
+    fn test_task_change_pulsetime_rejects_negative() {
+        assert!(apply_own(
+            "[aw-taskwarrior]\ntask_change_pulsetime_seconds = -1\n",
+            false
+        )
+        .is_err());
     }
 
     #[test]
