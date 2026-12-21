@@ -4,10 +4,10 @@ Binary: `aw-watcher-task.exe` (console executable, x86-64). Checksum in `SHA256S
 
 ## Provenance
 
-- Source commit: `a821290` on `main` of aw-taskwarrior (built from the clean working tree at that commit; includes REQ-013 to REQ-017).
+- Source commit: `8420a5a` on `main` of aw-taskwarrior (built from the clean working tree at that commit; includes REQ-013 to REQ-022).
 - Built with: Rust 1.99.0 (isolated rustup install, windows-gnu standard library) and MinGW-w64 GCC 16.2.0, using `scripts/build-windows.sh` (REQ-011).
 - Imports: Windows system DLLs only (no MinGW runtime DLLs).
-- Tested: not run under Wine or on Windows for this build. The Linux test suite passes on the source commit (55 watcher tests, 110 across the workspace). REQ-016 logging was checked on Linux with the real daemon against a scratch aw-server. Not tested on a real Windows 11 machine.
+- Tested: not run under Wine or on Windows for this build. The Linux test suite passes on the source commit (115 watcher tests, 175 across the workspace), including REQ-021 backfill and REQ-022 task-change pulsetime. REQ-016 logging was checked on Linux with the real daemon against a scratch aw-server. Not tested on a real Windows 11 machine.
 
 ## Install on Windows 11
 
