@@ -41,6 +41,10 @@ offline_pulsetime_seconds = 43200   # default (12 h)
 # A gap between two poll ticks longer than this (seconds) is a suspension.
 #backfill_min_gap_seconds = 60
 
+# Pulsetime of the first heartbeat after a task change (REQ-022). A short value starts a new event
+# when a task is stopped and restarted, or when the daemon starts, so idle time is not absorbed.
+#task_change_pulsetime_seconds = 3
+
 # Only needed if the ActivityWatch server requires an API key.
 #api_key = "your-api-key-here"
 

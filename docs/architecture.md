@@ -92,6 +92,7 @@ Key rules:
 - Pulsetime depends on the task's tags. A task with the offline tag gets the long pulsetime (12 h by default), so a suspend does not split its span. Other tasks get 120 s.
 - Empty values are omitted from the heartbeat data: project, tags and uuid are left out when empty or absent.
 - After a suspension, the `backfill` mode (REQ-021) decides what is filled. Default `none` changes nothing.
+- The first delivered heartbeat of a task change (including the first poll after start) uses `task_change_pulsetime_seconds` (default 3 s), so it starts a new event. Later heartbeats use the normal pulsetime (REQ-022).
 
 ## Backfill of suspended time (REQ-021)
 

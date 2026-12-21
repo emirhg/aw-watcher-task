@@ -136,6 +136,7 @@ offline_pulsetime_seconds = 43200
 # backfill = { tag = ["OFFLINE"] }                    # only tasks with one of these tags
 # backfill = { exclude = ["12pm/1:30pm"] }            # all, except these windows
 # backfill_min_gap_seconds = 60                       # default
+# task_change_pulsetime_seconds = 3                    # default: first heartbeat after a task change
 
 # Optional: API key if ActivityWatch requires authentication
 # api_key = "your-api-key-here"
@@ -180,6 +181,7 @@ offline_pulsetime_seconds = 43200 # default (12 h)
 # After a suspend, fill the gap with the task active on wake (REQ-021). Default "none".
 #backfill = "none"                # or "everything", { tag = ["OFFLINE"] }, { exclude = ["12pm/1:30pm"] }
 #backfill_min_gap_seconds = 60    # default: a gap between polls longer than this is a suspension
+#task_change_pulsetime_seconds = 3  # default: pulsetime of the first heartbeat after a task change (REQ-022)
 
 # Provider settings. The table for the provider you use is read; the other is ignored.
 [aw-taskwarrior.providers.cli]
@@ -280,6 +282,18 @@ Limits:
 - The task used is the one active on wake, not the one active just before the suspend. A task switched just before sleeping is the one filled.
 - The detection uses the wall clock. A clock change during a run can cause a false or missed suspension.
 - A wake-up with the task source (`task` or task-rest) still unreachable reuses the last known task.
+
+### Where events start and end (REQ-022)
+
+ActivityWatch merges consecutive heartbeats of the same task into one event. Each heartbeat is merged only if it comes within its pulsetime of the previous event's end. The first heartbeat after a task change uses a short pulsetime, so a change starts a new event:
+
+- Switching from one task to another.
+- Stopping a task, then starting the same task again (including after a suspend). The idle time stays a gap.
+- The first poll after the daemon starts, so downtime is not bridged.
+
+A task that stays active keeps the long pulsetimes, so a short suspend or a brief blip is still one event. The first short heartbeat is `task_change_pulsetime_seconds` (default 3). Set it to `0` to always start a new event at a change. A stop and restart of the same task within that many seconds of the last heartbeat still merges.
+
+Backfill is not affected: its own heartbeats carry the pulsetimes they need.
 
 ## Running
 
