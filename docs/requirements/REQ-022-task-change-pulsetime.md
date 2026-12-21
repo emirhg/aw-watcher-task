@@ -41,17 +41,19 @@ Three more rules:
 
 ### Interaction with backfill (REQ-021)
 
-Backfill beats carry their own pulsetimes (1 s for the start beat, segment length plus 1 s for the
-end beat). So backfill works as before, and the wake heartbeat keeps the normal pulsetime when the fill
-reaches now.
+Backfill sends one wake heartbeat for a suspension. Its pulsetime is the gap length plus 1 s when the
+suspension is filled, 1 s when it is excluded, and the normal pulsetime when it is skipped
+(REQ-021, `backfill::pulsetime_for`). REQ-022 then takes the shorter of that value and the task-change
+value while a change is pending.
 
 - A task that stays active across a suspension is not a change; its events keep bridging and backfill
   fills as before.
 - A stopped task that is started again after a suspension is a change. Its resume is a new event and the
   idle time stays a gap. Backfill does not fill it either, because nothing is active on the wake tick.
-- If backfill sends its first beat for a change, that beat is the first event of the new task and clears
-  the change. The wake heartbeat then uses the normal pulsetime. If nothing is backfilled, the wake
-  heartbeat is the first one and uses the short pulsetime.
+- If a suspension is filled and a change is pending, one anchor heartbeat of the new task at the
+  suspension start (1 s pulsetime) comes first. It is the new task's first event and clears the change,
+  so the wake heartbeat merges into it. If the suspension is not filled, the wake heartbeat is the first
+  heartbeat of the change and uses the short pulsetime.
 
 ### Configuration
 
@@ -64,7 +66,7 @@ always starts a new event, because the next poll is later than the end of the pr
   `pick_pulsetime`. Pure, no clock.
 - `crates/aw-taskwarrior/src/config.rs`: `task_change_pulsetime_seconds`.
 - `crates/aw-taskwarrior/src/main.rs`: calls `observe` after `resolve_task`, picks the pulsetime,
-  and calls `sent` after each delivered heartbeat (including backfill beats).
+  and calls `sent` after each delivered heartbeat (including the anchor heartbeat).
 - `crates/aw-taskwarrior/src/activitywatch.rs`: unchanged.
 
 See [../modules.md](../modules.md) for the items.
@@ -99,7 +101,7 @@ flowchart TD
 - [x] A failed poll (last known task reused) is not a change.
 - [x] A change in the tags alone counts as a change.
 - [x] The tracker and the pulsetime choice are unit-tested without a clock or a server.
-- [x] Backfill behavior from REQ-021 is unchanged apart from the first-beat rule above.
+- [x] Backfill follows REQ-021 (whole-suspension pulsetime); the anchor heartbeat is the only change for a pending task change, as described above.
 
 ## Code references
 

@@ -11,7 +11,7 @@ use aw_taskwarrior_core::ActiveTask;
 use chrono::{DateTime, Duration, Utc};
 
 /// Pulsetime margin in seconds. A heartbeat merges into the previous event only within this
-/// margin after it, so a segment start after an excluded window never merges across it.
+/// margin after it, so a heartbeat after an excluded suspension never merges across it.
 pub const MARGIN_SECONDS: f64 = 1.0;
 
 /// A time span `[start, end)`.

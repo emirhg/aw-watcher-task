@@ -178,7 +178,7 @@ pub fn contains(window: &ExcludeWindow, instant: DateTime<Utc>) -> bool {
 }
 
 /// The instants `[start, end)` of `window` that overlap the gap `[gap_start, gap_end)`. They are
-/// not clipped to the gap; the caller subtracts them from it.
+/// not clipped to the gap.
 pub fn instances(
     window: &ExcludeWindow,
     gap_start: DateTime<Utc>,
