@@ -104,7 +104,7 @@ flowchart TD
 **Responsibility:** entry point. Loads config, builds the provider, installs the shutdown handler, creates the ActivityWatch client, and runs the poll loop.
 
 - Private functions: `main`, `sleep_with_shutdown_check(Duration, &Arc<AtomicBool>)`.
-- Uses: `config::load`, `providers::build`, `providers::resolve_task`, `activitywatch::AwTaskWatcherClient`, `activitywatch::select_pulsetime`, `activitywatch::heartbeat_task`, `backfill::GapDetector`, `backfill::plan_segments`, `backfill::heartbeat_plan`, `backfill::wake_pulsetime`, `taskchange::ChangeTracker`, `taskchange::pick_pulsetime`, `connectivity::LinkMonitor`, `connectivity::observe`, `ActiveTask::default_task`, `log::*`.
+- Uses: `config::load`, `providers::build`, `providers::resolve_task`, `activitywatch::AwTaskWatcherClient`, `activitywatch::select_pulsetime`, `activitywatch::heartbeat_task`, `backfill::GapDetector`, `backfill::decide`, `backfill::pulsetime_for`, `taskchange::ChangeTracker`, `taskchange::pick_pulsetime`, `connectivity::LinkMonitor`, `connectivity::observe`, `ActiveTask::default_task`, `log::*`.
 - Startup order: config, provider (fails fast, before any network I/O), signal handler, ActivityWatch client, bucket.
 - Tests: none.
 
@@ -184,24 +184,24 @@ flowchart TD
 | `ExcludeWindow` | struct | One parsed `START/END` window: two `TimeSpec` values |
 | `TimeSpec` | struct | Optional year, month, day; hour, minute, second; optional fixed offset |
 | `parse_window(&str)` | fn | Validates one window. Error names the value. Accepts ISO 8601 with missing date parts, `am`/`pm`, `Z`, `+HH:MM` |
+| `contains(&ExcludeWindow, DateTime<Utc>)` | fn | True if the instant is inside an instance of the window (start inclusive, end exclusive). Used for the exclusion check (REQ-021). |
 | `resolve(&ExcludeWindow, day range, zone)` | fn | Instances of the window on each day of the range that matches its date parts. An end before the start rolls to the next day |
 
 - Tests: full ISO with offset; time only; `12pm`/`1:30pm`; date-only and missing time rejected; missing date parts repeat daily; end before start rolls over; invalid input names the value.
 
 ### backfill.rs
 
-**Responsibility:** fills suspended time (REQ-021). Detects a suspension from the gap between poll ticks, plans the segments the mode allows, and builds the heartbeat sequence. No I/O.
+**Responsibility:** decides whether a suspension is filled and which pulsetime the wake heartbeat uses (REQ-021). Detects a suspension from the gap between poll ticks. Pure, no I/O.
 
 | Item | Kind | Notes |
 |------|------|-------|
 | `GapDetector` | struct | Holds the last tick. `new(min_gap_seconds)`, `observe(now) -> Option<Span>`. A gap above `backfill_min_gap_seconds` is a suspension, returned as the span since the last tick. The first tick and a clock that went backwards give `None`. |
 | `Span` | struct | `start`, `end` (UTC). A time span. |
-| `Beat` | struct | `at`, `pulsetime` (seconds). One planned backfill heartbeat. |
-| `plan_segments(&BackfillMode, &ActiveTask, Span)` | fn | Returns the allowed segments: nothing (`none`, tag miss), the whole gap, or the gap minus the union of the windows (`exclude`). Windows are parsed here; the config already validated them. |
-| `heartbeat_plan(&[Span])` | fn | Two beats per segment. Start beat: 1 s pulsetime. End beat: segment length plus 1 s |
-| `wake_pulsetime(&BackfillMode, &[Span], now, normal)` | fn | Pulsetime of the normal heartbeat after a suspension. In `exclude` mode: 1 s when the last segment does not reach now, otherwise `normal`. Other modes: `normal`. |
+| `Decision` | enum | `Fill`, `Skip`, `Excluded` |
+| `decide(&BackfillMode, &ActiveTask, Span)` | fn | `None` gives `Skip`; `Everything` gives `Fill`; `Tags` gives `Fill` on any listed tag (case-sensitive), else `Skip`; `Exclude` gives `Excluded` if `gap.start` is inside any window, else `Fill`. Windows are parsed here; the config already validated them. |
+| `pulsetime_for(Decision, Span, normal)` | fn | `Fill`: gap length plus 1 s. `Excluded`: 1 s. `Skip`: `normal`. |
 
-- Tests (26): none, everything, tag match and miss, exclude full cover, partial overlap trimmed, middle window splits, multiple windows OR, overlapping windows merge, daily window over a long gap, midnight crossing, one-off window on another day ignored, offset window, heartbeat plan, wake pulsetime, gap threshold, first tick, clock backwards.
+- Tests: none; `GapDetector` (first tick, threshold, above threshold, clock backwards), `decide` (every mode, tag match and miss, exclude start inside and outside, window starting later inside the gap still fills, multiple windows, midnight, one-off window), `pulsetime_for` (all three decisions).
 
 ### taskchange.rs
 

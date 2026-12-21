@@ -263,16 +263,19 @@ Rules:
 - **Missing date parts repeat.** `12pm/1:30pm` applies every day. `T12:00/T13:30` is the same. `2026-12-20T09:00/2026-12-20T17:30` applies on that day only.
 - **An end before the start is the next day.** `22:00/02:00` covers the night.
 - **Both sides must use the same offset**, or neither. A date without a time is an error.
-- **Partial overlap is trimmed.** If the suspension runs 11:30 to 13:00 and the window is 12:00 to 13:30, only 11:30 to 12:00 is filled.
-- **Multiple windows are OR**: the union of all windows is excluded.
-- **An excluded window is never bridged.** After an excluded part, the gap stays visible in ActivityWatch, even for tasks with the offline tag.
+- **Whole suspensions only.** A suspension is filled as a whole or not at all; partly covered windows are not trimmed.
+- **Exclusion uses the suspension start.** A suspension whose start time (the last poll before sleep) is inside any window is not filled. If the start is outside every window, the whole suspension is filled, even when a window starts later inside it.
+- **Multiple windows are OR**: a suspension starting inside any of them is not filled.
+- **An excluded suspension is never bridged.** It stays a gap in ActivityWatch, even for tasks with the offline tag.
 - **Tag mode does not change the offline tag.** A task with `OFFLINE` but not in the `tag` list keeps the normal offline pulsetime, as before.
 - **Idle time is not filled.** If no task is active on wake, the gap is left as it is. A `no_task_title` marker is sent on normal polls only, never as backfill.
 
 Every suspension the daemon handles is logged, for example:
 
 ```
-INFO  Suspended 71s; backfilled 61s in 2 segment(s)
+INFO  Suspended 71s; backfilled
+INFO  Suspended 71s; not backfilled (excluded)
+INFO  Suspended 71s; not backfilled (mode)
 ```
 
 A bad window or an empty list fails at startup with the value in the message, for example `backfill invalid window "25:00/26:00": ...`.
@@ -400,9 +403,9 @@ Cargo workspace; all commands run from the repository root.
 
 **A suspension was not filled**
 - Check the mode: `backfill = "none"` (the default) fills nothing.
-- Check the log for `Suspended ...; backfilled ...`. The line is missing if the gap was at or below `backfill_min_gap_seconds`.
-- With `tag`, the task on wake must have one of the listed tags. `0s in 0 segment(s)` means the tags did not match.
-- With `exclude`, check that the window covers the time you expected. Use the same date and offset rules as above.
+- Check the log for `Suspended ...`. The line is missing if the gap was at or below `backfill_min_gap_seconds`.
+- With `tag`, the task on wake must have one of the listed tags. `not backfilled (mode)` means the tags did not match.
+- With `exclude`, `not backfilled (excluded)` means the suspension started inside a window. Check the window's date and offset (same rules as above).
 
 **"task provider 'cli' failed, reusing last known task" in logs**
 - TaskWarrior binary not found or not in `$PATH`

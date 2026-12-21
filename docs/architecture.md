@@ -91,14 +91,14 @@ Key rules:
 - With no active task, no heartbeat is sent by default, so the idle time shows as a gap. If `no_task_title` is set in `aw-taskwarrior.toml` (non-empty after trimming), the heartbeat carries that title instead (REQ-015).
 - Pulsetime depends on the task's tags. A task with the offline tag gets the long pulsetime (12 h by default), so a suspend does not split its span. Other tasks get 120 s.
 - Empty values are omitted from the heartbeat data: project, tags and uuid are left out when empty or absent.
-- After a suspension, the `backfill` mode (REQ-021) decides what is filled. Default `none` changes nothing.
+- After a suspension, the `backfill` mode (REQ-021) decides whether the whole suspension is filled, through the pulsetime of the wake heartbeat. Default `none` changes nothing.
 - The first delivered heartbeat of a task change (including the first poll after start) uses `task_change_pulsetime_seconds` (default 3 s), so it starts a new event. Later heartbeats use the normal pulsetime (REQ-022).
 
 ## Backfill of suspended time (REQ-021)
 
 When the gap between two poll ticks is longer than `backfill_min_gap_seconds` (wall clock), the
-machine was suspended. The watcher then fills the part the `backfill` mode allows with the task
-active on wake, before the normal heartbeat.
+machine was suspended. The watcher decides once whether the whole suspension is filled, and sets the
+pulsetime of the wake heartbeat from that decision. The server only merges (REQ-021 revision).
 
 ```mermaid
 sequenceDiagram
@@ -110,24 +110,27 @@ sequenceDiagram
     participant S as aw-server
 
     M->>G: observe(now)
-    alt gap at or below threshold, or no gap
+    alt no gap, or gap at or below threshold
         G-->>M: None
-    else suspension [last_tick, now]
-        G-->>M: Gap
-        M->>B: plan_segments(mode, task on wake, gap, windows)
-        B-->>M: segments (possibly none)
-        M->>B: heartbeat_plan(segments)
-        M->>A: send_heartbeat(task, pulsetime, ts) for each planned heartbeat
-        A->>S: heartbeat(bucket, event at ts, pulsetime)
-        M->>B: wake_pulsetime(mode, segments, now, normal)
-        M->>A: normal heartbeat at now (with wake pulsetime)
+    else suspension [gap_start, now]
+        G-->>M: Span
+        M->>B: decide(mode, task on wake, span)
+        B-->>M: Fill, Skip or Excluded
+        M->>B: pulsetime_for(decision, span, normal)
+        opt Fill and a task change is pending
+            M->>A: anchor heartbeat at gap_start, 1 s pulsetime
+            A->>S: heartbeat
+        end
+        M->>A: wake heartbeat at now, with the pulsetime
+        A->>S: heartbeat
     end
 ```
 
-- `none` never reaches the planner. Under `everything`, the segment is the whole gap. Under
-  `tag`, it is the whole gap when the task on wake has a listed tag. Under `exclude`, it is the gap
-  minus the union of the windows, and a partly covered window is trimmed.
-- An excluded window is never bridged: the start beat of a segment uses 1 s as pulsetime, and in `exclude` mode the wake heartbeat uses 1 s when the last segment does not reach now.
+- `Fill`: pulsetime is the gap length plus 1 s, so the whole suspension merges into the task's event.
+- `Excluded`: pulsetime is 1 s, so the suspension stays a gap, even for the offline tag.
+- `Skip` (`none`, or a tag miss): the normal pulsetime, as with backfill off.
+- `exclude` is decided by the suspension start only (`gap_start` inside a window). Partly covered
+  windows are not trimmed.
 - An idle task on wake sends nothing (REQ-015).
 
 ## Connectivity logging (REQ-016)

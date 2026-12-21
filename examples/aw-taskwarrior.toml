@@ -35,8 +35,8 @@ offline_pulsetime_seconds = 43200   # default (12 h)
 #   "none"                                  default: nothing is filled
 #   "everything"                            fill every suspension
 #   { tag = ["OFFLINE"] }                   fill only if the task on wake has one of these tags
-#   { exclude = ["12pm/1:30pm"] }           fill all, except inside these windows (ISO 8601 window,
-#                                           missing date parts repeat daily; e.g. "2026-12-20T09:00/2026-12-20T17:30")
+#   { exclude = ["12pm/1:30pm"] }           fill whole suspensions, except those that start inside a window
+#                                           (ISO 8601 window, missing date parts repeat daily; e.g. "2026-12-20T09:00/2026-12-20T17:30")
 #backfill = "none"
 # A gap between two poll ticks longer than this (seconds) is a suspension.
 #backfill_min_gap_seconds = 60

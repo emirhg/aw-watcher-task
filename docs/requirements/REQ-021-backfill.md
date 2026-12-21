@@ -1,6 +1,6 @@
 # REQ-021: Backtrack filler for suspended time
 
-- **Status:** Implemented
+- **Status:** Documented (revised 2026-12-21), code pending the revision
 - **Added:** 2026-12-20
 - **Owner:** maintainer
 
@@ -25,7 +25,7 @@ task that is active when the machine wakes up. The choice is a config setting, `
 | `"none"` | No backfill. Suspended time is tracked as it is today. |
 | `"everything"` | Every suspension is filled with the task active on wake. |
 | `{ tag = ["OFFLINE", ...] }` | Filled only when the task active on wake has at least one of the listed tags (logical OR). |
-| `{ exclude = ["12:00/13:30", ...] }` | Every suspension is filled except the time inside at least one of the listed windows (logical OR, the union is subtracted). |
+| `{ exclude = ["12:00/13:30", ...] }` | A suspension is filled as a whole, unless its start time falls inside one of the listed windows (logical OR). Then it is not filled. |
 
 Rules for the table forms: exactly one key per table; the array must not be empty; an unknown
 key, a non-string entry or an invalid window fails at load with the offending value in the message.
@@ -52,49 +52,62 @@ Resolution:
 - If the end is earlier than the start, the end is on the next day (`22:00/02:00`).
 - Days are taken in the window's zone (its offset, or local time).
 
+### Revision (2026-12-21)
+
+The first version split a suspension into segments and trimmed partly covered windows. That is
+removed. The rule is now whole-or-nothing and decided by the watcher, which sets the pulsetime of
+the wake heartbeat. The server only merges (same data, gap within the heartbeat's pulsetime).
+
 ### Filling a suspension
 
 A suspension is a gap between two poll ticks, measured by the wall clock (`Utc::now()`), as in
 REQ-016. A monotonic clock may not advance during suspend. A gap longer than
-`backfill_min_gap_seconds` (default 60) is a suspension. It runs from the previous tick to now.
+`backfill_min_gap_seconds` (default 60) is a suspension. It runs from the previous tick (`gap_start`)
+to now (`gap_end`).
 
-For a suspension `[gap_start, gap_end]` and the mode:
+The watcher decides once per suspension (`backfill::decide`):
 
-1. Compute the window the mode allows:
-   - `none`: nothing.
-   - `everything`: the whole gap.
-   - `tag`: the whole gap if the task on wake has a listed tag, else nothing.
-   - `exclude`: the gap minus the union of the windows, which gives one or more segments.
-     A window that covers part of the gap is trimmed (only the part outside the window is filled).
-2. Send heartbeats for each segment with the task on wake, so ActivityWatch merges them into the
-   events of the segment. Each segment gets a start beat and an end beat. The start beat has a
-   1 s pulsetime: it merges only with the event that ends at the segment start, so a start after an
-   excluded window never bridges it. The end beat has the segment length plus 1 s, so it merges
-   with the start beat.
-3. The normal heartbeat at now is sent as before. In `exclude` mode its pulsetime is 1 s when the
-   last segment does not reach now (an excluded tail is not bridged). In the other modes it is the
-   normal pulsetime, so a tag miss still bridges the gap as it does with backfill off.
+- `none`: skip (nothing is filled).
+- `everything`: fill.
+- `tag`: fill if the task on wake has any listed tag (case-sensitive), otherwise skip.
+- `exclude`: excluded if `gap_start` is inside any window (logical OR), otherwise fill. A window that
+  starts later inside the gap does not stop the fill. Partial coverage is not trimmed.
+
+The decision sets the pulsetime of the wake heartbeat (`backfill::pulsetime_for`), so ActivityWatch
+merges or not merges it:
+
+- Fill: the gap length plus a 1 s margin. The heartbeat merges the whole suspension into the task's
+  event.
+- Excluded: a 1 s margin. The suspension is never bridged, even for a task with the offline tag.
+- Skip: the normal pulsetime, as with backfill off. A tag miss still bridges through the offline
+  pulsetime.
+
+If the decision is fill and a task change is pending (REQ-022), the watcher first sends one anchor
+heartbeat of the task on wake at `gap_start` with a 1 s margin. It starts the new task's event at the
+suspension start, and the wake heartbeat then merges into it. For the usual case (same task) only the
+wake heartbeat is sent.
 
 Nothing is filled when the task on wake is idle (no heartbeat, REQ-015). The task on wake is the
-task that is active when the watcher wakes, so a task switched just before the suspend is the
-one filled, if the mode allows it.
+task that is active when the watcher wakes, so a task switched just before the suspend is the one
+filled, if the mode allows it.
 
 The modes do not depend on `offline_tag`. The offline tag keeps its own long pulsetime, unchanged.
 
-One INFO log line is written per filled suspension, with the segments and the total filled time.
+One INFO log line is written per suspension that was handled, with the result:
+`Suspended 71s; backfilled`, `Suspended 71s; not backfilled (excluded)`, or
+`Suspended 71s; not backfilled (mode)`.
 
 ### Modules
 
-- New `crates/aw-taskwarrior/src/timewindow.rs`: the time-window parser and resolver (`parse_window`,
-  `ExcludeWindow`, `resolve`). Pure, no clock; the zone and the days are inputs.
-- New `crates/aw-taskwarrior/src/backfill.rs`: the gap detector (`GapDetector`), `plan_segments`
-  (mode and exclusions to segments), `heartbeat_plan` (segments to heartbeat timestamps and
-  pulsetimes). Pure, no I/O.
+- `crates/aw-taskwarrior/src/timewindow.rs`: the time-window parser (`parse_window`, `instances`) and
+  `contains` (is an instant inside a window). Pure, no clock.
+- `crates/aw-taskwarrior/src/backfill.rs`: the gap detector (`GapDetector`), `Decision`, `decide`,
+  `pulsetime_for`. Pure, no I/O.
 - `crates/aw-taskwarrior/src/config.rs`: `backfill` and `backfill_min_gap_seconds`, with the
   `BackfillMode` type and load-time validation through `timewindow::parse_window`.
 - `crates/aw-taskwarrior/src/activitywatch.rs`: `send_heartbeat` takes the timestamp as a parameter.
-- `crates/aw-taskwarrior/src/main.rs`: the poll loop calls the gap detector and sends the planned
-  heartbeats before the normal one.
+- `crates/aw-taskwarrior/src/main.rs`: the poll loop calls the gap detector, then `decide` and
+  `pulsetime_for`, sends the optional anchor heartbeat, and sends the wake heartbeat.
 
 No new dependency. Local time comes from `chrono`, which is already used (see
 [../dependencies.md](../dependencies.md)). See [../modules.md](../modules.md) for the items.
@@ -107,16 +120,13 @@ flowchart TD
     gap -- no --> normal[normal heartbeat]
     gap -- yes --> task{task on wake is idle?}
     task -- yes --> normal
-    task -- no --> mode{mode}
-    mode -- none --> normal
-    mode -- everything --> whole[segment = whole gap]
-    mode -- tag --> tagq{task has a listed tag?}
-    tagq -- no --> normal
-    tagq -- yes --> whole
-    mode -- exclude --> sub[gap minus union of windows]
-    whole --> hb[heartbeats per segment, pulsetime from segment]
-    sub --> hb
-    hb --> normal
+    task -- no --> decide{decide: mode and gap start}
+    decide -- skip --> normalp[wake heartbeat, normal pulsetime]
+    decide -- excluded --> shortp[wake heartbeat, 1 s pulsetime]
+    decide -- fill --> pend{task change pending?}
+    pend -- yes --> anchor[anchor heartbeat at gap start, 1 s]
+    pend -- no --> fillp[wake heartbeat, gap + 1 s pulsetime]
+    anchor --> fillp
 ```
 
 ## Acceptance criteria
@@ -124,20 +134,16 @@ flowchart TD
 - [x] With no `backfill` key, or `backfill = "none"`, behavior is unchanged.
 - [x] `backfill = "everything"` fills every suspension with the task on wake.
 - [x] `backfill = { tag = [...] }` fills only when the task on wake has one of the listed tags; an empty array is a load error.
-- [x] `backfill = { exclude = [...] }` fills the gap minus the union of the windows; a partly covered window is trimmed.
+- [x] `backfill = { exclude = [...] }` fills a suspension whole unless its start is inside a window; a window that starts later inside the gap does not stop the fill.
 - [x] Window values accept ISO 8601 with missing date parts, `am`/`pm` times, `Z` and `+HH:MM` offsets; a missing date part repeats daily.
 - [x] An end before the start rolls over to the next day.
 - [x] Setting both `tag` and `exclude` in one table, an unknown key, or an invalid window fails at load and names the value.
 - [x] A gap at or below `backfill_min_gap_seconds` is not a suspension and is not backfilled.
-- [x] An excluded window is not bridged by a pulsetime.
-- [x] One INFO line per suspension that was handled (filled or not).
-- [x] The planning, parsing and gap logic are unit-tested without a clock or a server.
+- [x] An excluded suspension is not bridged by a pulsetime, even for the offline tag.
+- [x] One INFO line per suspension that was handled (filled or not), with the result.
+- [x] The decision, pulsetime, window check and gap logic are unit-tested without a clock or a server.
 
 ## Code references
 
-- Implemented in: `crates/aw-taskwarrior/src/timewindow.rs` (`parse_window`, `instances`), `crates/aw-taskwarrior/src/backfill.rs` (`GapDetector`, `plan_segments`, `heartbeat_plan`, `wake_pulsetime`), `crates/aw-taskwarrior/src/config.rs` (`BackfillMode`, `parse_backfill`), `crates/aw-taskwarrior/src/main.rs` (`backfill_gap`), `crates/aw-taskwarrior/src/activitywatch.rs` (`send_heartbeat` with timestamp).
-- Checked end to end with the daemon against a scratch aw-server (port 5699, scratch XDG dirs, stub `task`), with the daemon paused by SIGSTOP for 71 s:
-  - `everything`: one merged event covering the pause; log `Suspended 71s; backfilled 71s in 1 segment(s)`.
-  - `exclude` with 23:18:33 to 23:18:43 inside the pause: two events with the excluded 10 s left as a gap; log `backfilled 61s in 2 segment(s)`.
-  - `none`: no log line; one event bridged by the OFFLINE pulsetime, as before.
-  - `tag = ["FIELD"]` against an OFFLINE task: nothing filled, one event bridged by the normal pulsetime; log `backfilled 0s in 0 segment(s)`.
+- Implemented in: `crates/aw-taskwarrior/src/timewindow.rs` (`parse_window`, `instances`, `contains`), `crates/aw-taskwarrior/src/backfill.rs` (`GapDetector`, `decide`, `pulsetime_for`), `crates/aw-taskwarrior/src/config.rs` (`BackfillMode`, `parse_backfill`), `crates/aw-taskwarrior/src/main.rs` (`backfill_pulsetime`), `crates/aw-taskwarrior/src/activitywatch.rs` (`send_heartbeat` with timestamp).
+- End-to-end checks: see the revision commit message and the test plan in the release notes (pending).
