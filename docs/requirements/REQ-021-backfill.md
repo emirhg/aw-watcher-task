@@ -1,6 +1,6 @@
 # REQ-021: Backtrack filler for suspended time
 
-- **Status:** Documented (revised 2026-12-21), code pending the revision
+- **Status:** Implemented (revised 2026-12-21)
 - **Added:** 2026-12-20
 - **Owner:** maintainer
 
@@ -146,4 +146,12 @@ flowchart TD
 ## Code references
 
 - Implemented in: `crates/aw-taskwarrior/src/timewindow.rs` (`parse_window`, `instances`, `contains`), `crates/aw-taskwarrior/src/backfill.rs` (`GapDetector`, `decide`, `pulsetime_for`), `crates/aw-taskwarrior/src/config.rs` (`BackfillMode`, `parse_backfill`), `crates/aw-taskwarrior/src/main.rs` (`backfill_pulsetime`), `crates/aw-taskwarrior/src/activitywatch.rs` (`send_heartbeat` with timestamp).
-- End-to-end checks: see the revision commit message and the test plan in the release notes (pending).
+- End-to-end checks of the revision (scratch aw-server on port 5699, scratch XDG dirs, stub `task`,
+  daemon paused by SIGSTOP for 70 s), the wake event after each run:
+  - `everything`, task active across the suspend: one event, log `backfilled`.
+  - `exclude` window containing the suspension start: two events, the gap kept, log `not backfilled (excluded)`.
+  - `exclude` window starting later inside the gap: whole gap filled, one event, log `backfilled`.
+  - `tag = ["FIELD"]` against an OFFLINE task: one event through the offline pulsetime, log `not backfilled (mode)`.
+  - `tag = ["OFFLINE"]`: one event, log `backfilled`.
+  - Task switched during the suspend, `everything`: the new task's event starts at the suspension start and covers the gap.
+  - Regression, `none`: stop and resume gives two events; task active across a suspend gives one event with no log line.

@@ -232,11 +232,11 @@ flowchart TD
 
 ## Test summary
 
-175 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
+176 unit tests, all run with `cargo test` from the repository root, plus 1 live test that is ignored by default:
 
 | Crate | Tests |
 |-------|-------|
 | aw-taskwarrior-core | 0 |
 | aw-taskwarrior-provider-cli | 11 |
 | aw-taskwarrior-provider-http | 49 (+1 ignored live test) |
-| aw-taskwarrior (watcher) | 115 (config 41, timewindow 12, backfill 26, taskchange 11, connectivity 12, activitywatch 7, providers 6) |
+| aw-taskwarrior (watcher) | 116 (config 41, timewindow 19, backfill 20, taskchange 11, connectivity 12, activitywatch 7, providers 6) |

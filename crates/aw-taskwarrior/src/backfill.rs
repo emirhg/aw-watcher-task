@@ -1,8 +1,9 @@
 //! Fills suspended time (REQ-021).
 //!
-//! A suspension is a gap between two poll ticks, measured with the wall clock. The planner
-//! decides which part of the gap the `backfill` mode allows, and the heartbeat plan turns those
-//! parts into heartbeats. Nothing here reads the clock or talks to a server.
+//! A suspension is a gap between two poll ticks, measured with the wall clock. The whole
+//! suspension is either filled or not (REQ-021): `decide` looks at the mode and the suspension
+//! start, and `pulsetime_for` turns the decision into the pulsetime of the wake heartbeat.
+//! Nothing here reads the clock or talks to a server.
 
 use crate::config::BackfillMode;
 use crate::timewindow;
